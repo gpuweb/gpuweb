@@ -66,8 +66,8 @@ fn f(v: MyEnum) {
   }
 
   switch(v) {
-    case MyEnum.a: {}
-    case MyEnum.b: {}
+    case MyEnum::a: {}
+    case MyEnum::b: {}
   }
 }
 
@@ -75,7 +75,7 @@ fn f(v: MyEnum) {
 @group(0) @binding(0) var<storage> my_val: u32;
 fn b() {
   let a = MyBitmask(my_val);  // Convert from underlying type
-  my_val = u32(MyBitmask.d);  // Convert to underlying type
+  my_val = u32(MyBitmask::d); // Convert to underlying type
 
   let b = MyEnum(kThing);  // Convert from override
 }
@@ -103,18 +103,12 @@ Declaring an `enum` makes the name associated with the enum available as a typen
 
 * Concrete
 * Storable
-
-* **Q:** The enums are not hostshareable. The issue being, how do we validate that the values from
-         the host are within the enum range. This would require checking at each access to the
-         struct member which could be costly.
-
-An `enum` is *not* `host-sharable` due to needing to validate the values coming from the host. The
-cast from the underlying type is required.
+* Host-shareable
 
 ### `enum`
 
 An enum is strictly a list of names to values. The names can be accessed by using the full name
-`MyEnum.a`, `MyEnum.b`. Each name in the enum must be unique in that enum. The values do not need to
+`MyEnum::a`, `MyEnum::b`. Each name in the enum must be unique in that enum. The values do not need to
 be contiguous, and they do not need to start from zero. If the enum has a signed type the values
 may be negative.
 
@@ -136,17 +130,14 @@ operators as the values do not provide the same meanings.
 
 ## Access
 
-Accessing an enum entry is done with the `.` operator. The enum name is required, the values are
-only accessible when fully named (e.g `MyBitmask.a` is value, just `a` would be invalid as the name
+Accessing an enum entry is done with the `::` operator. The enum name is required, the values are
+only accessible when fully named (e.g `MyBitmask::a` is value, just `a` would be invalid as the name
 is not in scope).
-
-* **Q:** The `.` could be a `::` to match C++ and Rust. The `.` seems like it would be what we'd want
-         for namespaces, so using that in the proposal, can be discussed.
 
 ## Conversions
 
 There are no implicit conversions for `enum` values. They can be converted to their underlying type
-through an explicit cast (e.g `u32(MyEnum.a)`). The  conversion rank rules are then applied to the
+through an explicit cast (e.g `u32(MyEnum::a)`). The  conversion rank rules are then applied to the
 resulting value.
 
 When doing a conversion into an enum (e.g. `let a = MyEnum(1u)`) there is validation that the value
@@ -206,38 +197,43 @@ zeros all bits).
 
 The enum values can be used in switch case statements.
 
-For an `enum` if the switch lists every entry in the enum then the `default` statement is not
-allowed. The `enum` values are directly compared to the case statements.
-
-* **Q:** Should the `default` be disallowed in this case, or just optional?
+For an `enum` if the switch lists every entry in the enum then the `default` statement is optional.
+The `enum` values are directly compared to the case statements.
 
 ```wgsl
 let v = MyEnum.b;
 switch (v) {
-  case MyEnum.a, MyEnum.b: {}
-  // default not allowed
+  case MyEnum::a, MyEnum::b: {}
+  // default is optional
 }
 
 switch (v) {
-  case MyEnum.a: {}
+  case MyEnum::a: {}
   default: {}
 }
 ```
+
+It is a dynamic error if the switch lacks a default clause and the selector
+does not match any case clause.
+
+Note: this will only occur for runtime values since otherwise conversion to the
+enum value would produce an error.
 
 For an `enum bitmask` the `default` statement is required. The case values are directly compared to
 the switch condition, and must match all bits.
 
 ```wgsl
-let k = MyBitmask.a | MyBitmask.b;
+let k = MyBitmask::a | MyBitmask::b;
 switch (k) {
-  case MyBitmask.none, MyBitmask.a: {}
-  case MyBitmask.b: {}
-  case MyBitmask.c: {}
+  case MyBitmask::none, MyBitmask::a: {}
+  case MyBitmask::b: {}
+  case MyBitmask::c: {}
 }
 
 switch (k) {
   case MyBitmask.none: {}
-  case MyBitmask.d: {}  // would this match or not?
+  case MyBitmask.d: {} // no match to k
+  default: {}
 }
 
 ```
@@ -265,6 +261,10 @@ component_or_swizzle_specifier:
   ...
   | '.' enum_entry_name   // Could just be `member_ident` if we changed that one?
 ```
+
+* **Q:** Should we require a value or should we use rules similar to c++?
+    That is, for `enum` start at zero and auto-increment from previous value if none is assigned.
+    For `enum bitmask`, the increment would be left shift by one.
 
 ## Desugaring
 
