@@ -112,6 +112,9 @@ An enum is strictly a list of names to values. The names can be accessed by usin
 be contiguous, and they do not need to start from zero. If the enum has a signed type the values
 may be negative.
 
+If the enum is stored in private, function, or workgroup address spaces, it
+must contain the zero value.
+
 ### `enum bitmask`
 
 The `enum bitmask` extends the `enum` to be usable as a bitmask, so the `|`, `&` and `^` operators
