@@ -275,6 +275,12 @@ An `enum`  is a sugaring over the value for each entry. Once the validation rule
 enum can be converted to the underlying type and treated as that type when emitted to
 backend compilers.
 
+## Application to core WGSL
+
+Make the current predeclared enums into real enums with an effective `using` statement.
+Allow them to be specified with scoped identifiers (e.g. `address_space::workgroup`), but not required.
+Assign values to the enums (start from zero and count upwards).
+
 # Alternatives
 
 * Do nothing, do not provide enums
