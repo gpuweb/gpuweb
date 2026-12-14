@@ -61,7 +61,7 @@ enum bitmask MyBitmask : u32 {
 }
 
 fn f(v: MyEnum) {
-  if (v == MyEnum.a) {
+  if (v == MyEnum::a) {
     // do something
   }
 
@@ -112,9 +112,6 @@ An enum is strictly a list of names to values. The names can be accessed by usin
 be contiguous, and they do not need to start from zero. If the enum has a signed type the values
 may be negative.
 
-If the enum is stored in private, function, or workgroup address spaces, it
-must contain the zero value.
-
 ### `enum bitmask`
 
 The `enum bitmask` extends the `enum` to be usable as a bitmask, so the `|`, `&` and `^` operators
@@ -125,7 +122,7 @@ integer type).
 ### Comparison operators
 
 The enum values can be used in `==` and `!=` operations. The left-hand side and right-hand side of
-the operation must both be of the enum type. (i.e. you can't do `MyBitmask.a == 0x01`).
+the operation must both be of the enum type. (i.e. you can't do `MyBitmask::a == 0x01`).
 
 An `enum`, but not `enum bitmask`, would also support the comparison operators `<`, `>`, `<=`, and
 `>=` comparing against the values in the entries. The `enum bitmask` does not provide these extra
@@ -153,7 +150,7 @@ value are bits in the values of the enum.
 * For `override` conversion values it will be a pipeline creation error if the rules are violated
 * Otherwise, it's a dynamic error if the rules are violated. For a dynamic error, an *indeterminate*
   value from the enum will be returned by the cast, it can be any value.
-  * For a regular `enum` this means we'll have to do a `value == MyEnum.a || value == MyEnum.b` check
+  * For a regular `enum` this means we'll have to do a `value == MyEnum::a || value == MyEnum::b` check
   * If the `enum` range is dense the check can be `min(maxValue, max(minValue, value))`
   * For a `enum bitmask` we need to do a `value & All_Bits_From_MyEnum == value`
 
@@ -204,7 +201,7 @@ For an `enum` if the switch lists every entry in the enum then the `default` sta
 The `enum` values are directly compared to the case statements.
 
 ```wgsl
-let v = MyEnum.b;
+let v = MyEnum::b;
 switch (v) {
   case MyEnum::a, MyEnum::b: {}
   // default is optional
@@ -234,8 +231,8 @@ switch (k) {
 }
 
 switch (k) {
-  case MyBitmask.none: {}
-  case MyBitmask.d: {} // no match to k
+  case MyBitmask::none: {}
+  case MyBitmask::d: {} // no match to k
   default: {}
 }
 
@@ -291,4 +288,4 @@ Assign values to the enums (start from zero and count upwards).
   * This has the downside that we can't validate the values being passed into the call. It can be
     any `u32` value, not just a combination of the required flags.
   * Would also mean we'd have to provide global names for the constants to be accessed which requires
-    C like naming of `RayQueryForceOpaque` instead of the, slightly, nicer `RayQuery.ForceOpaque`
+    C like naming of `RayQueryForceOpaque` instead of the, slightly, nicer `RayQuery::ForceOpaque`
