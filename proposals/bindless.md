@@ -705,6 +705,17 @@ annotations in WGSL. Instead, the compatibility between a texture and the sample
 is validated dynamically where they are combined, as described in the
 [WGSL Bindless Filterability Validation](bindless-filterability-validation.md) proposal.
 
+#### Note on dependent memory loads
+A simple implementation of `getResource` would involve a dependent memory load on the GPU: first
+the metadata for the slot is loaded, and only then a resource is loaded because the index of the
+resource (to get the actual resource or the fallback) depends on the metadata.
+
+It should be possible to optimize this into two different memory loads (that must be joined) if
+shading languages or IHVs can guarantee that loading an invalid descriptor is fine as long as it
+isn't used. The descriptor in the requested slot would be loaded opportunistically at the same
+time as the metadata, and before using that (potentially invalid) descriptor, the metadata is
+checked. If it is valid nothing more needs to happen, and pessimization only happens in the
+error case where the default resource descriptor must be used as a replacement.
 
 #### Example usage
 
