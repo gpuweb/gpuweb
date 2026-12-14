@@ -259,7 +259,7 @@ global_decl:
 
 component_or_swizzle_specifier:
   ...
-  | '.' enum_entry_name   // Could just be `member_ident` if we changed that one?
+  | '::' enum_entry_name
 ```
 
 * **Q:** Should we require a value or should we use rules similar to c++?
