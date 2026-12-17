@@ -62,7 +62,7 @@ draft implementation, for developers who want to test this proposal.
 <!-- SECTION status-draft -->
 * [texel-buffers](texel-buffers.md)
 * [sized-binding-arrays](sized-binding-arrays.md)
-* [subgroup-matrix](subgroup-matrix.md)
+* [group-matrix](group-matrix.md)
 * [fragment-depth](fragment-depth.md)
 * [bindless](bindless.md)
 * [bindless-filterability-validation](bindless-filterability-validation.md)
