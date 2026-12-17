@@ -534,6 +534,31 @@ Steps for `GPUResourceTable.setResourceUsage(resource, usage)` are (it's just a 
  - Call `encoder.setResourceUsage(this, resource, usage)`.
  - Call `this.[[device]].queue.submit([encoder.finish()])`.
 
+#### Storage-to-storage barriers
+
+Like storage bindings in `GPUBindGroup`s, accesses to `"writable"` resources through a `GPUResourceTable` are synchronized automatically across usage scopes (for example, between consecutive dispatches in a compute pass, or across pass boundaries).
+Transitions between `"writable"` and non-storage usages (such as `"readonly"`, render attachments, or copies) are already handled by resource state transitions.
+When a resource is used as writable storage across consecutive usage scopes, whether through the same resource table, different resource tables, or a combination of resource tables and `GPUBindGroup`s, the implementation also automatically emits the necessary storage-to-storage barriers so that accesses across usage scopes do not race.
+
+Note that giving applications explicit control over storage-to-storage barriers (such as manual or split barriers) is left to a future extension (see [#6335](https://github.com/gpuweb/gpuweb/issues/6335)).
+
+**Implementation notes** (optimizing storage-to-storage barriers):
+
+The notes below apply only to storage-to-storage barriers needed for accesses through `GPUResourceTable`s; barriers for bindful `GPUBindGroup` storage usages are still emitted as usual.
+
+Because an implementation does not statically know which slots of a `GPUResourceTable` a shader accesses, a simple implementation can emit a single storage barrier before every usage scope that uses a table whenever any resource on that table has usage `"writable"`.
+
+However, emitting a barrier whenever any resource on the table is `"writable"` can cause pessimizing synchronization, for example before passes that only sample textures through the table while an unrelated resource remains `"writable"`.
+Because shaders can only access a slot through `getResource<T>`, and a type mismatch returns a default resource (whose accesses do not need synchronization), implementations can use WGSL shader reflection to avoid unnecessary storage barriers for resource tables.
+From simplest to most precise, each subsuming the previous:
+
+ - Check whether any pipeline used in the usage scope requests a writable storage type via `getResource<T>`. If none do, the scope cannot access any `"writable"` slot, so no storage barrier is needed for the resource table before it. With this, passes that only sample textures or use read-only storage through the table emit no storage barriers for the resource table even while other resources remain `"writable"`.
+ - Check whether any writable storage type requested by the pipelines in the usage scope matches a `"writable"` resource currently on the table. If none match, no storage barrier is needed for the resource table before the scope. With this, a pipeline that only requests writable 3D integer storage textures emits no storage barrier for the resource table if only 2D float storage textures are `"writable"` on the table.
+ - Track two sets of writable resource types accessed since the last barrier, `mayHaveWritten` and `mayHaveRead`. Before a usage scope, consider the types the scope may read or write that match a `"writable"` resource currently on the table: emit a barrier only if any read type is in `mayHaveWritten` or any written type is in either set. Emitting a barrier clears both sets, and those read and written types are then added to `mayHaveRead` and `mayHaveWritten`, respectively. With this, a write followed by several read-only dispatches emits only one barrier before the first read, and consecutive writes to different types emit no barrier between them until a later scope reads or writes either type.
+
+Note that when tracking accesses per type, types that can alias the same underlying resource, such as 2D and 2D-array views of the same component type, need to be grouped together.
+Because the same `"writable"` resource can be in multiple `GPUResourceTable`s or also accessed as storage through a `GPUBindGroup`, `mayHaveWritten` and `mayHaveRead` also need to be tracked across resource tables and account for bindful storage accesses, rather than being scoped to a single table.
+
 #### Updates of bindings in resource tables
 
 The set of resources that the application needs to access will evolve over time.
