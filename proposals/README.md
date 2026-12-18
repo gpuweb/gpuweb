@@ -72,6 +72,7 @@ draft implementation, for developers who want to test this proposal.
 * [namespaces](namespaces.md)
 * [assert-uniform](assert-uniform.md)
 * [shader-print](shader-print.md)
+* [formatless-storage-textures](formatless-storage-textures.md)
 
 ### Status: Inactive
 
