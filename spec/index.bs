@@ -52,6 +52,7 @@ spec: HTML; urlPrefix: https://html.spec.whatwg.org/multipage/
         text: origin-clean; url: canvas.html#concept-canvas-origin-clean
         text: check the usability of the image argument; url: canvas.html#check-the-usability-of-the-image-argument
         text: placeholder canvas element; url: canvas.html#offscreencanvas-placeholder
+        text: tone map an image; url: canvas.html#tone-map-an-image
         text: event loop processing model; url: webappapis.html#event-loop-processing-model
         for: video
             text: intrinsic width; url: media.html#concept-video-intrinsic-width
@@ -5590,6 +5591,7 @@ dictionary GPUExternalTextureDescriptor
          : GPUObjectDescriptorBase {
     required (HTMLVideoElement or VideoFrame) source;
     PredefinedColorSpace colorSpace = "srgb";
+    unrestricted float linearHDRHeadroom = 1;
 };
 </script>
 
@@ -5605,6 +5607,12 @@ dictionary GPUExternalTextureDescriptor
     ::
         The color space the image contents of {{GPUExternalTextureDescriptor/source}} will be
         converted into when reading.
+
+    : <dfn>linearHDRHeadroom</dfn>
+    ::
+        The [=linear HDR headroom=] to [=tone map an image|tone map=] the image contents of
+        {{GPUExternalTextureDescriptor/source}} to when reading.
+        Must be &ge; 1 (may be positive infinity).
 </dl>
 
 <dl dfn-type=method dfn-for=GPUDevice>
@@ -5628,6 +5636,9 @@ dictionary GPUExternalTextureDescriptor
 
                 1. Let |source| be |descriptor|.{{GPUExternalTextureDescriptor/source}}.
 
+                1. If |descriptor|.{{GPUExternalTextureDescriptor/linearHDRHeadroom}} is not &ge; 1,
+                    throw a {{RangeError}} and return.
+
                 1. If the current image contents of |source| are the same as the most recent
                     {{GPUDevice/importExternalTexture()}} call with the same |descriptor|
                     (ignoring {{GPUObjectDescriptorBase/label}}),
@@ -5643,7 +5654,9 @@ dictionary GPUExternalTextureDescriptor
                     dependent objects (such as {{GPUBindGroup}}s).
                     Implementations still need to be able to handle a single frame being wrapped by
                     multiple {{GPUExternalTexture}}, since import metadata like
-                    {{GPUExternalTextureDescriptor/colorSpace}} can change even for the same frame.
+                    {{GPUExternalTextureDescriptor/colorSpace}} or
+                    {{GPUExternalTextureDescriptor/linearHDRHeadroom}} can change even for the same
+                    frame.
 
                     Otherwise:
 
@@ -5656,8 +5669,12 @@ dictionary GPUExternalTextureDescriptor
                         1. [$Generate a validation error$].
                         1. Return an [$invalidated$] {{GPUExternalTexture}}.
 
-                    1. Let |data| be the result of converting the current image contents of |source| into
-                        the color space |descriptor|.{{GPUExternalTextureDescriptor/colorSpace}}
+                    1. Let |toneMapped| be the result of [=tone map an image|tone mapping=] the
+                        current image contents of |source| to the [=linear HDR headroom=]
+                        |descriptor|.{{GPUExternalTextureDescriptor/linearHDRHeadroom}}.
+
+                    1. Let |data| be the result of converting |toneMapped| into the color space
+                        |descriptor|.{{GPUExternalTextureDescriptor/colorSpace}}
                         with unpremultiplied alpha.
 
                         This [[#color-space-conversions|may result]] in values outside of the range [0, 1].
@@ -14513,6 +14530,8 @@ GPUQueue includes GPUObjectBase;
                 1. [=?=] [$validate GPUOrigin2D shape$](|source|.{{GPUCopyExternalImageSourceInfo/origin}}).
                 1. [=?=] [$validate GPUOrigin3D shape$](|destination|.{{GPUTexelCopyTextureInfo/origin}}).
                 1. [=?=] [$validate GPUExtent3D shape$](|copySize|).
+                1. If |destination|.{{GPUCopyExternalImageDestInfo/linearHDRHeadroom}} is not
+                    &ge; 1, throw a {{RangeError}} and return.
                 1. Let |sourceImage| be |source|.{{GPUCopyExternalImageSourceInfo/source}}
                 1. If |sourceImage| <l spec=html>[=is not origin-clean=]</l>,
                     throw a {{SecurityError}} and return.
@@ -14563,13 +14582,18 @@ GPUQueue includes GPUObjectBase;
                 1. Let |dstOrigin| be |destination|.{{GPUTexelCopyTextureInfo/origin}}.
                 1. Let |dstSubregion| be [$texture copy sub-region$] (|dstOrigin|.[=GPUOrigin3D/z=]) of |destination|.
 
+                1. Let |srcImage| be the result of [=tone map an image|tone mapping=]
+                    |source|.{{GPUCopyExternalImageSourceInfo/source}} to the
+                    [=linear HDR headroom=]
+                    |destination|.{{GPUCopyExternalImageDestInfo/linearHDRHeadroom}}.
+
                 1. For each |y| in the range [0, |copySize|.[=GPUExtent3D/height=] &minus; 1]:
                     1. Let |srcY| be |y| if |source|.{{GPUCopyExternalImageSourceInfo/flipY}} is `false` and
                         (|copySize|.[=GPUExtent3D/height=] &minus; 1 &minus; |y|) otherwise.
                     1. For each |x| in the range [0, |copySize|.[=GPUExtent3D/width=] &minus; 1]:
                         1. Let |srcColor| be the [[#color-spaces|color-managed color value]] of the pixel at
                             (|srcOrigin|.[=GPUOrigin2D/x=] &plus; |x|, |srcOrigin|.[=GPUOrigin2D/y=] &plus; |srcY|) of
-                            |source|.{{GPUCopyExternalImageSourceInfo/source}}.
+                            |srcImage|.
                         1. Let |dstColor| be the numeric RGBA value resulting from applying any
                             [[#color-space-conversions|color encoding]] required by
                             |destination|.{{GPUCopyExternalImageDestInfo/colorSpace}} and
