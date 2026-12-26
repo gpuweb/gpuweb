@@ -8924,7 +8924,7 @@ dictionary GPURenderPipelineDescriptor
         1. Return `false` if any of the following requirements are unmet:
             - For each user-defined input of |descriptor|.{{GPURenderPipelineDescriptor/fragment}} there
                 must be a user-defined output of |descriptor|.{{GPURenderPipelineDescriptor/vertex}} that
-                [=location=], type, and [=interpolation=] of the input.
+                matches the [=location=], type, and [=interpolation=] of the input.
 
                 Note: Vertex-only pipelines **can** have user-defined outputs in the vertex stage;
                 their values will be discarded.
@@ -13193,6 +13193,10 @@ It must only be included by interfaces which also include those mixins.
     ::
         The current {{GPUBuffer}}s to read vertex data from for each slot.
 
+    : <dfn>\[[vertex_buffer_offsets]]</dfn>, of type [=ordered map=]&lt;slot, {{GPUSize64}}&gt;, initially empty
+    ::
+        The offset in bytes of the section of {{GPUBuffer}} currently set for each slot.
+
     : <dfn>\[[vertex_buffer_sizes]]</dfn>, of type [=ordered map=]&lt;slot, {{GPUSize64}}&gt;, initially empty
     ::
         The size in bytes of the section of {{GPUBuffer}} currently set for each slot.
@@ -13341,6 +13345,7 @@ It must only be included by interfaces which also include those mixins.
                     </div>
                 1. If |buffer| is `null`:
                     1. [=map/Remove=] |this|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}[|slot|].
+                    1. [=map/Remove=] |this|.{{GPURenderCommandsMixin/[[vertex_buffer_offsets]]}}[|slot|].
                     1. [=map/Remove=] |this|.{{GPURenderCommandsMixin/[[vertex_buffer_sizes]]}}[|slot|].
 
                     Otherwise:
@@ -13354,6 +13359,7 @@ It must only be included by interfaces which also include those mixins.
                     1. [$usage scope/Add$] |buffer| to {{GPURenderCommandsMixin/[[usage scope]]}}
                         with usage [=internal usage/input=].
                     1. Set |this|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}[|slot|] to be |buffer|.
+                    1. Set |this|.{{GPURenderCommandsMixin/[[vertex_buffer_offsets]]}}[|slot|] to be |offset|.
                     1. Set |this|.{{GPURenderCommandsMixin/[[vertex_buffer_sizes]]}}[|slot|] to be |size|.
             </div>
         </div>
@@ -13466,8 +13472,10 @@ It must only be included by interfaces which also include those mixins.
                             - If |buffers|[|slot|] is `null`, [=iteration/continue=].
                             - Let |bufferSize| be |this|.{{GPURenderCommandsMixin/[[vertex_buffer_sizes]]}}[|slot|].
                             - Let |stride| be |buffers|[|slot|].{{GPUVertexBufferLayout/arrayStride}}.
-                            - Let |lastStride| be max(|attribute|.{{GPUVertexAttribute/offset}} &plus; [$GPUVertexFormat/byteSize$](|attribute|.{{GPUVertexAttribute/format}}))
-                                for each |attribute| in |buffers|[|slot|].{{GPUVertexBufferLayout/attributes}}.
+                            - Let |attributes| be |buffers|[|slot|].{{GPUVertexBufferLayout/attributes}}.
+                            - Let |lastStride| be the maximum value of
+                                (|attribute|.{{GPUVertexAttribute/offset}} &plus; [$GPUVertexFormat/byteSize$](|attribute|.{{GPUVertexAttribute/format}}))
+                                over each |attribute| in |attributes|, or 0 if |attributes| is [=list/empty=].
                             - Let |strideCount| be |firstInstance| &plus; |instanceCount|.
                             - If |buffers|[|slot|].{{GPUVertexBufferLayout/stepMode}} is {{GPUVertexStepMode/"instance"}} and |strideCount| &ne; `0`:
                                 - Ensure (|strideCount| &minus; `1`) &times; |stride| &plus; |lastStride| &le; |bufferSize|.
@@ -13677,9 +13685,9 @@ It must only be included by interfaces which also include those mixins.
                     |encoder|.{{GPURenderCommandsMixin/[[vertex_buffers]]}} must [=map/contain=] |slot|.
             - Validate {{supported limits/maxBindGroupsPlusVertexBuffers}}:
                 1. Let |bindGroupSpaceUsed| be
-                    (the maximum key in |encoder|.{{GPUBindingCommandsMixin/[[bind_groups]]}}) + 1.
+                    (the maximum key in |encoder|.{{GPUBindingCommandsMixin/[[bind_groups]]}}) + 1, or 0 if the map is empty.
                 1. Let |vertexBufferSpaceUsed| be
-                    (the maximum key in |encoder|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}) + 1.
+                    (the maximum key in |encoder|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}) + 1, or 0 if the map is empty.
                 1. |bindGroupSpaceUsed| + |vertexBufferSpaceUsed| must be &le;
                     |encoder|.{{GPUObjectBase/[[device]]}}.{{device/[[limits]]}}.{{supported limits/maxBindGroupsPlusVertexBuffers}}.
         </div>
@@ -14058,6 +14066,8 @@ attachments used by this encoder.
         1. Set |encoder|.{{GPURenderCommandsMixin/[[pipeline]]}} to `null`.
         1. Set |encoder|.{{GPURenderCommandsMixin/[[index_buffer]]}} to `null`.
         1. [=map/Clear=] |encoder|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}.
+        1. [=map/Clear=] |encoder|.{{GPURenderCommandsMixin/[[vertex_buffer_offsets]]}}.
+        1. [=map/Clear=] |encoder|.{{GPURenderCommandsMixin/[[vertex_buffer_sizes]]}}.
 </div>
 
 # Bundles # {#bundles}
@@ -16188,23 +16198,24 @@ blocks in hardware.
 The main rendering algorithm:
 
 <div algorithm data-timeline=queue>
-    <dfn abstract-op>render</dfn>(pipeline, drawCall, state)
+    <dfn abstract-op>render</dfn>(pipeline, drawCall, bindingState, state)
 
         **Arguments:**
 
         - |pipeline|: The current {{GPURenderPipeline}}.
         - |drawCall|: The draw call parameters. May come from function arguments or an {{GPUBufferUsage/INDIRECT}} buffer.
-        - |state|: [=RenderState=] of the {{GPURenderCommandsMixin}} where the draw call is issued.
+        - |bindingState|: The snapshot of the {{GPURenderCommandsMixin}} state at the time of the draw call.
+        - |state|: The active [=RenderState=].
 
         1. Let |descriptor| be |pipeline|.{{GPURenderPipeline/[[descriptor]]}}.
 
         1. **Resolve indices**. See [[#index-resolution]].
 
-            Let |vertexList| be the result of [$resolve indices$](|drawCall|, |state|).
+            Let |vertexList| be the result of [$resolve indices$](|drawCall|, |bindingState|).
 
         1. **Process vertices**. See [[#vertex-processing]].
 
-            Execute [$process vertices$](|vertexList|, |drawCall|, |descriptor|.{{GPURenderPipelineDescriptor/vertex}}, |state|).
+            Execute [$process vertices$](|vertexList|, |drawCall|, |descriptor|.{{GPURenderPipelineDescriptor/vertex}}, |bindingState|).
 
         1. **Assemble primitives**. See [[#primitive-assembly]].
 
@@ -16250,14 +16261,13 @@ a list of vertices to process for each instance.
     1. If |drawCall| is an indexed draw call:
         1. Initialize the |vertexIndexList| with |drawCall|.indexCount integers.
         1. For |i| in range 0 .. |drawCall|.indexCount (non-inclusive):
-            1. Let |relativeVertexIndex| be [$fetch index$](|i| + |drawCall|.`firstIndex`,
-                |state|.{{GPURenderCommandsMixin/[[index_buffer]]}}).
+            1. Let |relativeVertexIndex| be [$fetch index$](|i| + |drawCall|.`firstIndex`, |state|).
             1. If |relativeVertexIndex| has the special value `"out of bounds"`,
                 return the empty list.
 
                 Note: Implementations may choose to display a warning when this occurs,
                 especially when it is easy to detect (like in non-indirect indexed draw calls).
-            1. Append |drawCall|.`baseVertex` + |relativeVertexIndex| to the |vertexIndexList|.
+            1. Set |vertexIndexList|[|i|] to |drawCall|.`baseVertex` + |relativeVertexIndex|.
 
         Otherwise:
         1. Initialize the |vertexIndexList| with |drawCall|.vertexCount integers.
@@ -16270,7 +16280,7 @@ a list of vertices to process for each instance.
 </div>
 
 <div algorithm data-timeline=queue>
-    <dfn abstract-op>fetch index</dfn>(i, buffer, offset, format)
+    <dfn abstract-op>fetch index</dfn>(i, state)
 
     **Arguments:**
 
@@ -16287,8 +16297,7 @@ a list of vertices to process for each instance.
             : {{GPUIndexFormat/"uint32"}}
             :: 4
         </dl>
-    1. If |state|.{{GPURenderCommandsMixin/[[index_buffer_offset]]}} +
-        |i + 1| &times; |indexSize| &gt; |state|.{{GPURenderCommandsMixin/[[index_buffer_size]]}},
+    1. If (|i| + 1) &times; |indexSize| &gt; |state|.{{GPURenderCommandsMixin/[[index_buffer_size]]}},
         return the special value `"out of bounds"`.
     1. Interpret the data in |state|.{{GPURenderCommandsMixin/[[index_buffer]]}}, starting at offset
         |state|.{{GPURenderCommandsMixin/[[index_buffer_offset]]}} + |i| &times; |indexSize|,
@@ -16322,8 +16331,9 @@ clip space positions for [[#primitive-clipping]], as well as other data for the
     1. Let |instanceIndex| be |rawInstanceIndex| + |drawCall|.firstInstance.
     1. For each non-`null` |vertexBufferLayout| in the list of |desc|.{{GPUVertexState/buffers}}:
         1. Let |i| be the index of the buffer layout in this list.
-        1. Let |vertexBuffer|, |vertexBufferOffset|, and |vertexBufferBindingSize| be the
-            buffer, offset, and size at slot |i| of |state|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}.
+        1. Let |vertexBuffer| be |state|.{{GPURenderCommandsMixin/[[vertex_buffers]]}}[|i|].
+        1. Let |vertexBufferOffset| be |state|.{{GPURenderCommandsMixin/[[vertex_buffer_offsets]]}}[|i|].
+        1. Let |vertexBufferBindingSize| be |state|.{{GPURenderCommandsMixin/[[vertex_buffer_sizes]]}}[|i|].
         1. Let |vertexElementIndex| be dependent on |vertexBufferLayout|.{{GPUVertexBufferLayout/stepMode}}:
 
             <dl class=switch>
@@ -16686,15 +16696,15 @@ Their sum is always constant:
 
 These coordinates uniquely specify any point |p| within the polygon (or on its boundary) as:
 
-|p| = &sum; (|b|<sub>|i|</sub> &times; |p|<sub>|i|</sub>)
+|p| = &sum; (|b|<sub>|i|</sub> &times; |v|<sub>|i|</sub>)
 
 For a polygon with 3 vertices - a triangle,
 barycentric coordinates of any point |p| can be computed as follows:
 
 |A|<sub>polygon</sub> = A(|v|<sub>|1|</sub>, |v|<sub>|2|</sub>, |v|<sub>|3|</sub>)
-|b|<sub>|1|</sub> = A(|p|, |b|<sub>|2|</sub>, |b|<sub>|3|</sub>) &divide; |A|<sub>polygon</sub>
-|b|<sub>|2|</sub> = A(|b|<sub>|1|</sub>, |p|, |b|<sub>|3|</sub>) &divide; |A|<sub>polygon</sub>
-|b|<sub>|3|</sub> = A(|b|<sub>|1|</sub>, |b|<sub>|2|</sub>, |p|) &divide; |A|<sub>polygon</sub>
+|b|<sub>|1|</sub> = A(|p|, |v|<sub>|2|</sub>, |v|<sub>|3|</sub>) &divide; |A|<sub>polygon</sub>
+|b|<sub>|2|</sub> = A(|v|<sub>|1|</sub>, |p|, |v|<sub>|3|</sub>) &divide; |A|<sub>polygon</sub>
+|b|<sub>|3|</sub> = A(|v|<sub>|1|</sub>, |v|<sub>|2|</sub>, |p|) &divide; |A|<sub>polygon</sub>
 
 Where A(list of points) is the area of the polygon with the given set of vertices.
 
