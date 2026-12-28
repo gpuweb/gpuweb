@@ -156,9 +156,11 @@ spec: WGSL; urlPrefix: https://gpuweb.github.io/gpuweb/wgsl/#
             text: uniform_buffer_standard_layout; url: language_extension-uniform_buffer_standard_layout
             text: subgroup_id; url: language_extension-subgroup_id
             text: subgroup_uniformity; url: language_extension-subgroup_uniformity
+            text: formatless_storage_texture; url: language_extension-formatless_storage_texture
         for: type
             text: sampled texture; url: type-sampled-texture
             text: depth texture; url: type-depth-texture
+            text: formatless storage texture; url: type-formatless-storage-texture
         for: builtin-value
             text: subgroup size; url: subgroup-size
     type: abstract-op
@@ -1572,6 +1574,7 @@ enum GPUFeatureName {
     "subgroup-size-control",
     "texture-compression-unaligned",
     "atomic-vec2u-min-max",
+    "formatless-storage-textures",
 };
 </script>
 <!--
@@ -6418,9 +6421,16 @@ enum GPUStorageTextureAccess {
     "read-write",
 };
 
+enum GPUTextureComponentType {
+    "float",
+    "sint",
+    "uint",
+};
+
 dictionary GPUStorageTextureBindingLayout {
     GPUStorageTextureAccess access = "write-only";
-    required GPUTextureFormat format;
+    GPUTextureFormat format;
+    GPUTextureComponentType componentType;
     GPUTextureViewDimension viewDimension = "2d";
 };
 </script>
@@ -6436,11 +6446,43 @@ dictionary GPUStorageTextureBindingLayout {
     ::
         The required {{GPUTextureViewDescriptor/format}} of texture views bound to this binding.
 
+    : <dfn>componentType</dfn>
+    ::
+        The required [=texture component type=] of texture views bound to this binding.
+
     : <dfn>viewDimension</dfn>
     ::
         Indicates the required {{GPUTextureViewDescriptor/dimension}} for texture views bound to
         this binding.
 </dl>
+
+Exactly one of {{GPUStorageTextureBindingLayout/format}} and
+{{GPUStorageTextureBindingLayout/componentType}} must be [=map/exist|provided=].
+A {{GPUStorageTextureBindingLayout}} is either an <dfn>exact-format storage texture binding layout</dfn>
+if {{GPUStorageTextureBindingLayout/format}} is [=map/exist|provided=]
+and {{GPUStorageTextureBindingLayout/componentType}} is not [=map/exist|provided=], or a
+<dfn>formatless storage texture binding layout</dfn> if
+{{GPUStorageTextureBindingLayout/componentType}} is [=map/exist|provided=]
+and {{GPUStorageTextureBindingLayout/format}} is not [=map/exist|provided=].
+A {{GPUBindGroupLayoutEntry}} and its {{GPUBindGroupLayoutEntry/storageTexture}} [=binding member=]
+are exact-format or formatless if and only if that member is an
+[=exact-format storage texture binding layout=] or a
+[=formatless storage texture binding layout=], respectively.
+
+The <dfn>texture component type</dfn> of a storage-capable {{GPUTextureFormat}} is the
+{{GPUTextureComponentType}} corresponding to the scalar type of its corresponding shader value in the
+[[WGSL#texel-formats|WGSL Texel Formats for Storage Textures table]]:
+
+<table class=data>
+    <thead>
+        <tr><th>{{GPUTextureComponentType}}<th>WGSL shader component type
+    </thead>
+    <tr><td><dfn enum-value for=GPUTextureComponentType>"float"</dfn><td>`f32`
+    <tr><td><dfn enum-value for=GPUTextureComponentType>"sint"</dfn><td>`i32`
+    <tr><td><dfn enum-value for=GPUTextureComponentType>"uint"</dfn><td>`u32`
+</table>
+
+Note: The {{GPUTextureComponentType/"float"}} component type includes normalized formats.
 
 <script type=idl>
 dictionary GPUExternalTextureBindingLayout {
@@ -6488,9 +6530,17 @@ A {{GPUBindGroupLayout}} object has the following [=device timeline properties=]
 
                 1. For each {{GPUBindGroupLayoutEntry}} |entry| in |descriptor|.{{GPUBindGroupLayoutDescriptor/entries}}:
                     1. If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} is [=map/exist|provided=]:
-                        1. [=?=] [$Validate texture format required features$] for
-                            |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}}
-                            with |this|.{{GPUObjectBase/[[device]]}}.
+                        1. If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} is an
+                            [=exact-format storage texture binding layout=]:
+                            1. [=?=] [$Validate texture format required features$] for
+                                |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}}
+                                with |this|.{{GPUObjectBase/[[device]]}}.
+                        1. Otherwise, if |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} is a
+                            [=formatless storage texture binding layout=]:
+                            1. If {{GPUFeatureName/"formatless-storage-textures"}} is not [=enabled for=] |this|:
+                                1. Throw a {{TypeError}}.
+                        1. Otherwise:
+                            1. Throw a {{TypeError}}.
                 1. Let |layout| be [=!=] [$create a new WebGPU object$](|this|, {{GPUBindGroupLayout}}, |descriptor|).
                 1. Issue the |initialization steps| on the [=Device timeline=] of |this|.
                 1. Return |layout|.
@@ -6537,8 +6587,10 @@ A {{GPUBindGroupLayout}} object has the following [=device timeline properties=]
                             - If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} is [=map/exist|provided=]:
                                 - |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/viewDimension}} is not
                                     {{GPUTextureViewDimension/"cube"}} or {{GPUTextureViewDimension/"cube-array"}}.
-                                - |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}} must be a format
-                                    which can support storage usage for the given
+                                - If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} is an
+                                    [=exact-format storage texture binding layout=],
+                                    |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}}
+                                    must be a format which can support storage usage for the given
                                     |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/access}}
                                     according to the [[#plain-color-formats]] table.
 
@@ -6813,10 +6865,27 @@ following members:
                                         - |resource| is [$valid to use with$] |this|.
                                         - Let |storageTextureView| be [$get as texture view$](|resource|).
                                         - Let |texture| be |storageTextureView|.{{GPUTextureView/[[texture]]}}.
-                                        - |layoutBinding|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/viewDimension}}
+                                        - Let |storageLayout| be |layoutBinding|.{{GPUBindGroupLayoutEntry/storageTexture}}.
+                                        - |storageLayout|.{{GPUStorageTextureBindingLayout/viewDimension}}
                                             is equal to |storageTextureView|'s {{GPUTextureViewDescriptor/dimension}}.
-                                        - |layoutBinding|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}}
-                                            is equal to |storageTextureView|.{{GPUTextureView/[[descriptor]]}}.{{GPUTextureViewDescriptor/format}}.
+                                        - Let |format| be |storageTextureView|.{{GPUTextureView/[[descriptor]]}}.{{GPUTextureViewDescriptor/format}}.
+                                        - If |storageLayout| is:
+
+                                            <dl class=switch>
+                                                : A [=formatless storage texture binding layout=]
+                                                ::
+                                                    - |format| supports {{GPUTextureUsage/STORAGE_BINDING}} with
+                                                        |storageLayout|.{{GPUStorageTextureBindingLayout/access}} through a
+                                                        [=formatless storage texture binding layout=], under |this|'s enabled
+                                                        features, according to the [[#plain-color-formats]] table.
+                                                    - The [=texture component type=] of |format| is
+                                                        |storageLayout|.{{GPUStorageTextureBindingLayout/componentType}}.
+
+                                                : An [=exact-format storage texture binding layout=]
+                                                ::
+                                                    - |storageLayout|.{{GPUStorageTextureBindingLayout/format}} is equal to |format|.
+                                            </dl>
+
                                         - |storageTextureView|.{{GPUTextureView/[[descriptor]]}}.{{GPUTextureViewDescriptor/usage}}
                                             includes {{GPUTextureUsage/STORAGE_BINDING}}.
                                         - |storageTextureView|.{{GPUTextureView/[[descriptor]]}}.{{GPUTextureViewDescriptor/mipLevelCount}} must be 1.
@@ -7850,20 +7919,27 @@ run the following [=device timeline=] steps:
 
             1. If |resource| is for a storage texture binding:
 
-                1. Let |storageTextureLayout| be a new {{GPUStorageTextureBindingLayout}}.
-                1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/format}} to |resource|'s format.
-                1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/viewDimension}} to |resource|'s dimension.
-
-                1. If |resource|'s access mode is:
+                1. Let |access| be the {{GPUStorageTextureAccess}} corresponding to |resource|'s access mode:
 
                     <dl class=switch>
                         : `read`
-                        :: Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/access}} to {{GPUStorageTextureAccess/"read-only"}}.
+                        :: {{GPUStorageTextureAccess/"read-only"}}
                         : `write`
-                        :: Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/access}} to {{GPUStorageTextureAccess/"write-only"}}.
+                        :: {{GPUStorageTextureAccess/"write-only"}}
                         : `read_write`
-                        :: Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/access}} to {{GPUStorageTextureAccess/"read-write"}}.
+                        :: {{GPUStorageTextureAccess/"read-write"}}
                     </dl>
+
+                1. Let |storageTextureLayout| be a new {{GPUStorageTextureBindingLayout}}.
+                1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/access}} to |access|.
+                1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/viewDimension}} to |resource|'s dimension.
+                1. If |resource| has a [=type/formatless storage texture=] type:
+                    1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/componentType}} to
+                        the {{GPUTextureComponentType}} corresponding to |resource|'s scalar type.
+
+                    Otherwise:
+
+                    1. Set |storageTextureLayout|.{{GPUStorageTextureBindingLayout/format}} to |resource|'s format.
 
                 1. Set |entry|.{{GPUBindGroupLayoutEntry/storageTexture}} to |storageTextureLayout|.
 
@@ -7915,9 +7991,7 @@ run the following [=device timeline=] steps:
 
                         : {{GPUBindGroupLayoutEntry/storageTexture}}
                         ::
-                            1. If |newLayout|.{{GPUStorageTextureBindingLayout/format}} differs from
-                                |previousLayout|.{{GPUStorageTextureBindingLayout/format}}, or
-                                |newLayout|.{{GPUStorageTextureBindingLayout/viewDimension}} differs from
+                            1. If |newLayout|.{{GPUStorageTextureBindingLayout/viewDimension}} differs from
                                 |previousLayout|.{{GPUStorageTextureBindingLayout/viewDimension}}, return `null`.
                             1. If |newLayout|.{{GPUStorageTextureBindingLayout/access}} differs from
                                 |previousLayout|.{{GPUStorageTextureBindingLayout/access}}:
@@ -7934,9 +8008,41 @@ run the following [=device timeline=] steps:
                                     for a vertex-stage storage texture binding is {{GPUStorageTextureAccess/"read-only"}},
                                     so an access mismatch is rejected above.
 
+                            1. If |newLayout| and |previousLayout| are:
+
+                                <dl class=switch>
+                                    : Both [=exact-format storage texture binding layouts=]
+                                    ::
+                                        1. If |newLayout|.{{GPUStorageTextureBindingLayout/format}} differs from
+                                            |previousLayout|.{{GPUStorageTextureBindingLayout/format}}, return `null`.
+
+                                    : Both [=formatless storage texture binding layouts=]
+                                    ::
+                                        1. If |newLayout|.{{GPUStorageTextureBindingLayout/componentType}} differs from
+                                            |previousLayout|.{{GPUStorageTextureBindingLayout/componentType}}, return `null`.
+
+                                    : One an [=exact-format storage texture binding layout=] and
+                                        the other a [=formatless storage texture binding layout=]
+                                    ::
+                                        1. Let |layoutWithFormat| be the [=exact-format storage texture binding layout=].
+                                        1. Let |layoutWithComponentType| be the [=formatless storage texture binding layout=].
+                                        1. If the [=texture component type=] of |layoutWithFormat|.{{GPUStorageTextureBindingLayout/format}}
+                                            differs from |layoutWithComponentType|.{{GPUStorageTextureBindingLayout/componentType}}, return `null`.
+                                        1. If |previousLayout| is a [=formatless storage texture binding layout=]:
+                                            1. Set |previousLayout|.{{GPUStorageTextureBindingLayout/format}} to
+                                                |layoutWithFormat|.{{GPUStorageTextureBindingLayout/format}}.
+                                            1. Remove |previousLayout|.{{GPUStorageTextureBindingLayout/componentType}}.
+
+                                        Note: Compatible exact-format and formatless storage resources [=statically used=] at
+                                        the same group and binding in different shader stages can share an exact-format default
+                                        layout. For example, a vertex shader using `texture_storage_2d<r32float, read>` and a
+                                        fragment shader using `texture_storage_2d<f32, read>` infer
+                                        `storageTexture: { format: "r32float", access: "read-only" }` at that binding.
+                                </dl>
+
                         : {{GPUBindGroupLayoutEntry/externalTexture}}
                         ::
-                            1. Continue with the next |resource|.
+                            1. Do nothing.
                     </dl>
 
                 Otherwise:
@@ -7951,6 +8057,10 @@ run the following [=device timeline=] steps:
     1. Let |groupLayouts| be a new [=list=].
     1. For each |i| from 0 to |groupCount| - 1, inclusive:
         1. Let |groupDesc| be |groupDescs|[|i|].
+        1. If any {{GPUBindGroupLayoutEntry}} in |groupDesc|.{{GPUBindGroupLayoutDescriptor/entries}}
+            has a [=formatless storage texture binding layout|formatless=] {{GPUBindGroupLayoutEntry/storageTexture}}
+            [=binding member=] and {{GPUFeatureName/"formatless-storage-textures"}} is not [=enabled for=] |device|,
+            return `null`.
         1. Let |bindGroupLayout| be the result of calling |device|.{{GPUDevice/createBindGroupLayout()|createBindGroupLayout}}(|groupDesc|).
         1. Set |bindGroupLayout|.{{GPUBindGroupLayout/[[exclusivePipeline]]}} to |pipeline|.
         1. Append |bindGroupLayout| to |groupLayouts|.
@@ -8279,7 +8389,8 @@ typedef double GPUPipelineConstantValue; // May represent WGSL's bool, f32, i32,
 
                 : {{GPUBindGroupLayoutEntry/storageTexture}}
                 ::
-                    If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/viewDimension}} is:
+                    Let |storageLayout| be |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.
+                    If |storageLayout|.{{GPUStorageTextureBindingLayout/viewDimension}} is:
 
                     <dl class=switch>
                         : {{GPUTextureViewDimension/"1d"}}
@@ -8292,7 +8403,7 @@ typedef double GPUPipelineConstantValue; // May represent WGSL's bool, f32, i32,
                         :: |variable| has type `texture_storage_3d<T, A>`.
                     </dl>
                 ::
-                    If |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/access}} is:
+                    If |storageLayout|.{{GPUStorageTextureBindingLayout/access}} is:
 
                     <dl class=switch>
                         : {{GPUStorageTextureAccess/"write-only"}}
@@ -8303,8 +8414,30 @@ typedef double GPUPipelineConstantValue; // May represent WGSL's bool, f32, i32,
                         :: The access mode `A` is `read_write` or `write`.
                     </dl>
                 ::
-                    The texel format `T` equals
-                    |entry|.{{GPUBindGroupLayoutEntry/storageTexture}}.{{GPUStorageTextureBindingLayout/format}}.
+                    If |storageLayout| is:
+
+                    <dl class=switch>
+                        : A [=formatless storage texture binding layout=]
+                        ::
+                            - |variable| has a [=type/formatless storage texture=] type.
+                            - `T` is the WGSL scalar type corresponding to
+                                |storageLayout|.{{GPUStorageTextureBindingLayout/componentType}}.
+
+                        : An [=exact-format storage texture binding layout=]
+                        ::
+                            - If |variable| has a [=type/formatless storage texture=] type, `T` is the
+                                WGSL scalar type corresponding to the [=texture component type=] of
+                                |storageLayout|.{{GPUStorageTextureBindingLayout/format}}.
+                            - Otherwise, the texel format `T` equals
+                                |storageLayout|.{{GPUStorageTextureBindingLayout/format}}.
+                    </dl>
+
+                    Note: A [=type/formatless storage texture=] variable may match a compatible
+                        {{GPUBindGroupLayoutEntry/storageTexture}} layout entry specifying an exact format.
+                        A device can therefore create a pipeline using such variables without enabling
+                        {{GPUFeatureName/"formatless-storage-textures"}}, provided each [=statically used=]
+                        formatless storage texture variable matches such a
+                        {{GPUBindGroupLayoutEntry/storageTexture}} entry.
             </dl>
 </div>
 
@@ -17642,6 +17775,31 @@ New WGSL extensions:
 
 - [=extension/atomic_vec2u_min_max=]
 
+<h3 id=formatless-storage-textures data-dfn-type=enum-value data-dfn-for=GPUFeatureName>`"formatless-storage-textures"`
+</h3>
+
+When enabled:
+
+- Allows using [=formatless storage texture binding layout|formatless=] {{GPUBindGroupLayoutEntry/storageTexture}}
+    [=binding members=] in {{GPUDevice/createBindGroupLayout()}}.
+- Allows binding compatible {{GPUTextureView}}s to those entries in {{GPUDevice/createBindGroup()}},
+    according to the {{GPUTextureUsage/STORAGE_BINDING}} columns of [[#plain-color-formats]].
+
+New enums:
+
+- {{GPUTextureComponentType}}
+
+New {{GPUStorageTextureBindingLayout}} dictionary members:
+
+- {{GPUStorageTextureBindingLayout/componentType}}
+
+Note: The WGSL [=language-extension/formatless_storage_texture=] [=language extension=]
+(in {{GPU/wgslLanguageFeatures}}) is independent of this WebGPU feature. When an implementation
+supports [=language-extension/formatless_storage_texture=], formatless storage texture variables
+work with compatible [=exact-format storage texture binding layouts=], including via
+[$default pipeline layout$] merging across stages, regardless of whether
+{{GPUFeatureName/"formatless-storage-textures"}} is supported or enabled.
+
 <!--
     **** End of Feature Index ****
 
@@ -17663,9 +17821,14 @@ All [$Validate texture format required features|supported$] plain color formats 
 {{GPUTextureUsage/COPY_SRC}}, {{GPUTextureUsage/COPY_DST}}, and
 {{GPUTextureUsage/TEXTURE_BINDING}}, and dimension {{GPUTextureDimension/"3d"}}.
 
-The {{GPUTextureUsage/RENDER_ATTACHMENT}} and {{GPUTextureUsage/STORAGE_BINDING}} columns
-specify support for {{GPUTextureUsage/RENDER_ATTACHMENT|GPUTextureUsage.RENDER_ATTACHMENT}}
-and {{GPUTextureUsage/STORAGE_BINDING|GPUTextureUsage.STORAGE_BINDING}} usage respectively.
+The {{GPUTextureUsage/RENDER_ATTACHMENT}} column specifies support for
+{{GPUTextureUsage/RENDER_ATTACHMENT|GPUTextureUsage.RENDER_ATTACHMENT}} usage.
+
+The {{GPUTextureUsage/STORAGE_BINDING}} columns specify support for
+{{GPUTextureUsage/STORAGE_BINDING|GPUTextureUsage.STORAGE_BINDING}} usage. When
+{{GPUFeatureName/"formatless-storage-textures"}} is enabled, these columns also specify support
+for binding such a texture view with {{GPUTextureUsage/STORAGE_BINDING|GPUTextureUsage.STORAGE_BINDING}}
+usage to a [=formatless storage texture binding layout=], unless otherwise indicated.
 
 The <dfn dfn>render target pixel byte cost</dfn>
 and <dfn dfn>render target component alignment</dfn>
@@ -18155,7 +18318,9 @@ The [=texel block memory cost=] of each of these formats is the same as its
         <td>
         <td>If {{GPUFeatureName/"core-features-and-limits"}} is enabled
         <td>
-        <td colspan=2>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled;
+            unsupported for [=formatless storage texture binding layout|formatless=]
         <td>
         <td>4
         <td>8
@@ -18167,7 +18332,9 @@ The [=texel block memory cost=] of each of these formats is the same as its
         <td>&checkmark;
         <td>&checkmark;
         <td>&checkmark;
-        <td colspan=2>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled;
+            unsupported for [=formatless storage texture binding layout|formatless=]
         <td>
         <td>4
         <td>8
@@ -18176,7 +18343,9 @@ The [=texel block memory cost=] of each of these formats is the same as its
         <td>
         <td>{{GPUTextureSampleType/"float"}},<br/>{{GPUTextureSampleType/"unfilterable-float"}}
         <td colspan=4>If {{GPUFeatureName/"rg11b10ufloat-renderable"}} is enabled
-        <td colspan=2>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled
+        <td>If {{GPUFeatureName/"texture-formats-tier1"}} is enabled;
+            unsupported for [=formatless storage texture binding layout|formatless=]
         <td><!-- Vulkan -->
         <td>4
         <td>8
