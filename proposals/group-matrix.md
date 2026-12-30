@@ -1,4 +1,4 @@
-# Subgroup Matrix
+# Group Matrix
 
 * Status: [Draft](README.md#status-draft)
 * Created: 2025-10-02
@@ -13,7 +13,7 @@ presented at the 2025-09 WebGPU F2F.
 
 ## Background
 
-Subgroup matrices are an abstract matrix data type. Computations on subgroup matrices utilize the SIMD nature of the GPU and are distributed among multiple invocations. Subgroup matrices are a critical primitive for ML workloads: Large matrix-multiply operations can be decomposed into many matrix multiplies over small sub-blocks of the larger matrices.  (Note that 1x1 convolutions are mathematically the same as matrix multiply.)
+Subgroup matrices are an abstract matrix data type. Computations on group matrices utilize the SIMD nature of the GPU and are distributed among multiple invocations. Subgroup matrices are a critical primitive for ML workloads: Large matrix-multiply operations can be decomposed into many matrix multiplies over small sub-blocks of the larger matrices.  (Note that 1x1 convolutions are mathematically the same as matrix multiply.)
 
 
 
@@ -162,11 +162,16 @@ SYCL has a corresponding proposal, using the terminology “joint matrix”. See
 
 #### Enable Extension
 
-Add a new enable extension, `subgroup_matrix`.
-Enables the declaration of subgroup_matrix types, related built-in functions,
+Add a new enable extension, `group_matrix`.
+Enables the declaration of group_matrix types, related built-in functions,
 and limited use of some scalar types (u8, i8, bf16, f8<e4m3>, and f8<e5m2>).
 
 Automatically enables `subgroups` extension.
+
+Requires the following language features:
+* [enums](https://github.com/gpuweb/gpuweb/blob/main/proposals/enums.md)
+* subgroup_id
+* subgroup_uniformity
 
 #### Types
 
@@ -183,33 +188,35 @@ for more information on `f8<e4m3>` and `f8<e5m2>`.
 
 TODO: Is this the preferred spelling for 8-bit floating-point types? Alternatives might be `f8_e4m3` and `f8_e5m2`.
 
-Add new types:
+Add new type:
 
-*   subgroup_matrix_left<_T_, _K_, _M_>: M rows x K columns matrix of T components.
-*   subgroup_matrix_right<_T_, _N_, _K_>: K rows x N columns matrix of T components
-*   subgroup_matrix_result<_T_, _N_, _M_>: M rows x N columns matrix of T components
+*   group_matrix<_S_, _U_, _T_, _N_, _M_>: A S scope group matrix with use U, M rows x N columns of T components.
+*   S must be scope::subgroup
+*   U must be a Use (left, right, or result)
 *   M, N, and K are const-expressions of positive integer values
-    *   Similar to arrays, two subgroup matrices are the same if:
+    *   Similar to arrays, two group matrices are the same if:
+        *   They have the same Scope
+        *   They have the same Use
         *   They are the same base type
         *   They have the same component type
         *   The have matching row counts
         *   The have matching column counts
 *   T is the component type and must be one of the entries in the table
     *   The scalar shader type is the associated type usable in the shader code for scalar operations
-    *   Can be expanded in the future to support more types (e.g. bfloat16) via new enables.
+    *   Can be expanded in the future to support more types (e.g. bfloat16) via new enables or language features.
     *   The u8 and i8 cases are predeclared types that are not otherwise usable in WGSL. For layout calculations, they are of size 1 byte and have an alignment requirement of 1 byte.
 
-| Type     | Extra Enable | Element Stride (bytes) | Shader Scalar Type | Min Value           | Max Value        |
-| -------- | ------------ | ---------------------- | ------------------ | ---------           | ---------        |
-| f32      |              | 4                      | f32                |                     |                  |
-| f16      | f16          | 2                      | f16                |                     |                  |
-| bf16     |              | 2                      | f32                | -0x1.fep+127        | 0x1.fep+127      |
-| u32      |              | 4                      | u32                |                     |                  |
-| i32      |              | 4                      | i32                |                     |                  |
-| u8       |              | 1                      | u32                | 0                   | 255              |
-| i8       |              | 1                      | i32                | -128                | 127              |
-| f8<e4m3> |              | 1                      | f32                | -448 (-0x1.cap+8)   | 448 (0x1.cap+8)  |
-| f8<e5m2> |              | 1                      | f32                | -57344 (-0x1.cp+15) | 57344 (x1.cp+15) |
+| Type     | Extra Enable | Element Stride (bytes) | Shader Scalar Type | Min Value           | Max Value         |
+| -------- | ------------ | ---------------------- | ------------------ | ---------           | ---------         |
+| f32      |              | 4                      | f32                |                     |                   |
+| f16      | f16          | 2                      | f16                |                     |                   |
+| bf16     |              | 2                      | f32                | -0x1.fep+127        | 0x1.fep+127       |
+| u32      |              | 4                      | u32                |                     |                   |
+| i32      |              | 4                      | i32                |                     |                   |
+| u8       |              | 1                      | u32                | 0                   | 255               |
+| i8       |              | 1                      | i32                | -128                | 127               |
+| f8<e4m3> |              | 1                      | f32                | -448 (-0x1.cap+8)   | 448 (0x1.cap+8)   |
+| f8<e5m2> |              | 1                      | f32                | -57344 (-0x1.cp+15) | 57344 (0x1.cp+15) |
 
 Note: WGSL does not support infinities or NaNs so conversions should clamp to min and max values.
 
@@ -224,17 +231,17 @@ composite types.
 An important use case is to make arrays of these matrices.
 
 It is a pipeline-creation error if any matrix type is not included in a
-supported `GPUSubgroupMatrixConfig`, `config`,  on the device:
+supported `GPUGroupMatrixConfig`, `config`,  on the device:
 
-*   For `subgroup_matrix_left`:
+*   For `group_matrix` with use `use::left`:
     *   `M` equals `config.M`
     *   `K` equals `config.K`
     *   `T` matches `config.componentType`
-*   For `subgroup_matrix_right`:
+*   For `group_matrix` with use `use::right`:
     *   `K` equals `config.K`
     *   `N` equals `config.N`
     *   `T` matches `config.componentType`
-*   For `subgroup_matrix_result`:
+*   For `group_matrix` with use `use::result`:
     *   `M` equals `config.M`
     *   `N` equals `config.N`
     *   `T` matches `config.resultType`
@@ -250,7 +257,7 @@ Why use a “left” and “right” matrix type, instead of a single matrix typ
 
 #### Variables
 
-A variable containing a subgroup matrix can only be instantiated in Function
+A variable containing a group matrix can only be instantiated in Function
 address space.
 (This limitation comes from SPIR-V and Metal).
 These variables are meant to be used as very temporary scratch space.
@@ -282,7 +289,7 @@ The builtins do two things:
 Add an additional error condition to `workgroup_size`.
 It is a pipeline-creation error if the x dimension is not a multiple of
 `GPUAdapterInfo.subgroupMaxSize` and the shader statically accesses any
-subgroup matrix.
+group matrix.
 
 Note: this is where the requirement on the subgroups feature stems from in
 practice.
@@ -321,33 +328,35 @@ Possible future expansion:
 
 Pragmatically speaking, this feature depends on the `subgroup_id` feature.
 
-#### Predeclared Enumerants
+### New enums
 
-Add the following:
-<table>
-    <tr>
-        <th>Enumeration (cannot be spelled in WGSL)
-        <th>Predeclared enumerant
-        <th>Required language extension
-        <th>Required enable extension
-    </tr>
-    <tr>
-        <td rowspan=2>Majorness
-        <td>col_major
-        <td>
-        <td rowspan=2>subgroup_matrix
-    <tr>
-        <td>row_major
-        <td>
-</table>
+Add the following enums:
+```rust
+enum majorness : u32 {
+  row_major = 0,
+  col_major = 1,
+}
+
+enum scope : u32 {
+  subgroup = 0,
+}
+
+enum use : u32 {
+  left = 0,
+  right = 1,
+  result = 2,
+}
+```
+
+Note: these enums may be expanded by future extensions.
 
 #### Built-in Functions
 
 Calls to these functions:
 
 *   Must only be used in a compute shader stage.
-*   Trigger a `subgroup_matrix_uniformity` diagnostic if uniformity analysis
-    cannot prove the call is in subgroup uniform control flow.
+*   Trigger a `group_matrix_uniformity` diagnostic if uniformity analysis
+    cannot prove the call is in uniform control flow for the scope of the matrix.
 
 
 ##### Value constructors
@@ -359,32 +368,32 @@ Calls to these functions:
 ```
 
 **Preconditions**:<br>
-T is a subgroup matrix type whose shader scalar type is S.
+T is a group matrix type whose shader scalar type is S.
 
 **Description**:<br>
-Create a subgroup matrix filled with value.
+Create a group matrix filled with value.
 
 When no value is provided, use S().
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove value is a subgroup uniform value.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove value is a uniform value for the scope of the matrix.
 
 ##### Load/Store functions
 
 See Loading and Storing above.
 
 Define `MajorSize(T, Majorness)` as:
-* The number of rows of `T` if `Majorness` is `row_major`
-* The number of columns of `T` if `Majorness` is `col_major`
+* The number of rows of `T` if `Majorness` is `majorness::row_major`
+* The number of columns of `T` if `Majorness` is `majorness::col_major`
 
 Define `MinorSize(T, Majorness)` as:
-* The number of columns of `T` if `Majorness` is `row_major`
-* The number of rows of `T` if `Majorness` is `col_major`
+* The number of columns of `T` if `Majorness` is `majorness::row_major`
+* The number of rows of `T` if `Majorness` is `majorness::col_major`
 
 For both load and store built-in functions the pointer `p` must encompass
 enough memory locations (i.e. point to a large enough amount of bytes) to
-access a minimally sized subgroupMatrix.
-For a subgroup matix with `M` rows, `N` columns, and a component type `C`, define `MinStorageSize(T)` as `M * N * SizeOf(C)`.
+access a minimally sized group matrix.
+For a group matix with `M` rows, `N` columns, and a component type `C`, define `MinStorageSize(T)` as `M * N * SizeOf(C)`.
 This requirement translates to a minimum required variable size.
 For workgroup variables it is the size of the variable.
 For storage variables it constrains the minimum binding size.
@@ -402,9 +411,10 @@ predicated control flow.
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixLoad<T, Majorness>(p : ptr<AS, A, AM>,
-                                 offset : u32,
-                                 stride : u32) -> T
+groupMatrixLoad<T, Majorness>(p : ptr<AS, A, AM>,
+                              offset : u32,
+                              stride : u32) -> T
+```
 
 **Preconditions**:<br>
 T is a subgroup matrix type with component type C.<br>
@@ -414,11 +424,11 @@ AS is storage or workgroup.<br>
 AM is read or read_write.
 
 **Description**:<br>
-Load a subgroup matrix from p, offset elements from the start of the array.
+Load a group matrix from p, offset elements from the start of the array.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove p, offset, or stride are subgroup uniform
-values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove p, offset, or stride are uniform
+values in the scope of the matrix.
 
 stride counts elements of the array A.
 
@@ -443,25 +453,25 @@ If A is a fixed-size array with element count `N` and
 
 **Overload**:<br>
 ```rust
-fn subgroupMatrixStore<Majorness>(p : ptr<AS, A, AM>,
-                                  offset : u32,
-                                  value : T,
-                                  stride : u32)
+fn groupMatrixStore<Majorness>(p : ptr<AS, A, AM>,
+                               offset : u32,
+                               value : T,
+                               stride : u32)
 ```
 
 **Preconditions**:<br>
-T is a subgroup matrix type with component type C.<br>
+T is a group matrix type with component type C.<br>
 A is an array with an element type SA.<br>
 SA is scalar or vector numeric type.<br>
 AS is storage or workgroup.<br>
 AM is write or read_write.
 
 **Description**:<br>
-Store the subgroup matrix value into p, offset elements from the start of the array.
+Store the group matrix value into p, offset elements from the start of the array.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove p, offset, value, or stride are subgroup
-uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove p, offset, value, or stride are
+uniform values in the scope of the matrix.
 
 stride counts elements of the array A.
 
@@ -487,18 +497,18 @@ If A is a fixed-size array with element count `N` and
 ##### Matrix arithmetic functions
 
 The operands of a subgroup matrix arithmetic function comprise a **supported
-subgroup matrix configuration** if the device has a `GPUSubgroupMatrixConfig`,
+group matrix configuration** if the device has a `GPUGroupMatrixConfig`,
 `config`, such that all operand types match as below:
 
-*   For `L`:
+*   For `L` (matrix with Use `use::left`):
     *   `M` equals `config.M`
     *   `K` equals `config.K`
     *   `T` matches `config.componentType`
-*   For `R`:
+*   For `R` (matrix with Use `use::right`):
     *   `K` equals `config.K`
     *   `N` equals `config.N`
     *   `T` matches `config.componentType`
-*   For `RT`:
+*   For `RT` (matrix with Use `use::result`):
     *   `M` equals `config.M`
     *   `N` equals `config.N`
     *   `TR` matches `config.resultType`
@@ -506,44 +516,44 @@ subgroup matrix configuration** if the device has a `GPUSubgroupMatrixConfig`,
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixMultiply<RT>(left : L, right : R) -> RT
+groupMatrixMultiply<RT>(left : L, right : R) -> RT
 ```
 
 **Preconditions**:<br>
-L is a subgroup_matrix_left<T, M, K>.<br>
-R is a subgroup_matrix_right<T, K, N>.<br>
-RT is a subgroup_matrix_result<TR, M, N>.
+L is a group_matrix<S, use::left, T, M, K>.<br>
+R is a group_matrix<S, use::right, T, K, N>.<br>
+RT is a group_matrix<S, use::result, TR, M, N>.
 
 **Description**:<br>
 Matrix multiply.
 
 It is a pipeline-creation error if L, R, and RT do not comprise a supported
-subgroup matrix configuration.
+group matrix configuration.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove left or right are subgroup uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove left or right are uniform values in S.
 
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixMultiplyAccumulate<RT>(left : L,
-                                     right : R,
-                                     acc : RT) -> RT
+groupMatrixMultiplyAccumulate<RT>(left : L,
+                                  right : R,
+                                  acc : RT) -> RT
 ```
 
 **Preconditions**:<br>
-L is a subgroup_matrix_left<T, M, K>.<br>
-R is a subgroup_matrix_right<T, K, N>.<br>
-RT is a subgroup_matrix_result<TR, M, N>.
+L is a group_matrix<S, use::left, T, M, K>.<br>
+R is a group_matrix<S, use::right, T, K, N>.<br>
+RT is a group_matrix<S, use::result, TR, M, N>.
 
 **Description**:<br>
 Matrix multiply add (left * right + acc).
 
 It is a pipeline-creation error if L, R, and RT do not comprise a supported
-subgroup matrix configuration.
+group matrix configuration.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove left or right are subgroup uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove left or right are uniform values in S.
 
 ##### Scalar arithmetic functions
 
@@ -552,11 +562,11 @@ These functions are useful for operations such as applying biases to a model.
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixScalarAdd(matrix : M, value : S) -> M
+groupMatrixScalarAdd(matrix : M, value : S) -> M
 ```
 
 **Preconditions**:<br>
-M is a subgroup matrix type with scalar shader type S.
+M is a group matrix type with scalar shader type S.
 
 **Description**:<br>
 Scalar addition.
@@ -564,17 +574,17 @@ Scalar addition.
 value is clamped to a valid range for the component type of M and then added to
 each element of matrix.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove matrix or value are subgroup uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove matrix or value are uniform values in the scope of M.
 
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixScalarSubtract(matrix : M, value : S) -> M
+groupMatrixScalarSubtract(matrix : M, value : S) -> M
 ```
 
 **Preconditions**:<br>
-M is a subgroup matrix type with scalar shader type S.
+M is a group matrix type with scalar shader type S.
 
 **Description**:<br>
 Scalar subtraction.
@@ -582,17 +592,17 @@ Scalar subtraction.
 value is clamped to a valid range for the component type of M and then added to
 each element of matrix.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove matrix or value are subgroup uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove matrix or value are uniform values in the scope of M.
 
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixScalarMultiply(matrix : M, value : S) -> M
+groupMatrixScalarMultiply(matrix : M, value : S) -> M
 ```
 
 **Preconditions**:<br>
-M is a subgroup matrix type with scalar shader type S.
+M is a group matrix type with scalar shader type S.
 
 **Description**:<br>
 Scalar multiplication.
@@ -600,8 +610,8 @@ Scalar multiplication.
 value is clamped to a valid range for the component type of M and then added to
 each element of matrix.
 
-Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove matrix or value are subgroup uniform values.
+Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove matrix or value are uniform values in the scope of M.
 
 
 **REMOVED** (in an attempt to be safely forward compatible if Metal adds integral components, but no other operators)
@@ -609,11 +619,11 @@ uniformity analysis cannot prove matrix or value are subgroup uniform values.
 **Overload**:
 ```rust
 @must_use fn
-subgroupMatrixScalarDivide(matrix : M, value : S) -> M
+groupMatrixScalarDivide(matrix : M, value : S) -> M
 ```
 
 **Preconditions**:<br>
-~~M is a subgroup matrix type with scalar shader type S.~~
+~~M is a group matrix type with scalar shader type S.~~
 
 **Description**:<br>
 ~~Scalar division.~~
@@ -621,44 +631,33 @@ subgroupMatrixScalarDivide(matrix : M, value : S) -> M
 ~~value is clamped to a valid range for the component type of M and then added to
 each element of matrix.~~
 
-~~Triggers a `subgroup_matrix_uniformity` diagnostic if
-uniformity analysis cannot prove matrix or value are subgroup uniform values.~~
+~~Triggers a `group_matrix_uniformity` diagnostic if
+uniformity analysis cannot prove matrix or value are uniform values in the scope of M.~~
 
 #### Uniformity
 
-Subgroup matrices are an abstraction of data spread among the invocations in a
-subgroup.
-As such the built-in functions must only be called from subgroup uniform
-control flow.
-Additionally, most of the parameter values must also be subgroup uniform
-values.
+Group matrices are an abstraction of data spread among the invocations in the scope of the matrix.
+As such the built-in functions must only be called from uniform
+control flow for the scope of the matrix.
+Additionally, most of the parameter values must also be uniform
+values in the scope of the matrix.
 
-WGSL does not currently represent subgroup uniformity and empirical testing
-shows that implementations do not provide reliable reconvergence.
-Vulkan backends that implement VK_KHR_shader_subgroup_uniform_control_flow or,
-even better, VK_shader_maximal_reconvergence would be able to make enabling the
-analysis at other scopes reasonable, but that is not portable.
-
-For this extension we should add a diagnostic, `subgroup_matrix_uniformity`,
+For this extension we should add a diagnostic, `group_matrix_uniformity`,
 that defaults to `error`.
-This diagnostic would be triggered based on workgroup uniformity violations (if
-the control is not `off`) for all subgroup matrix built-in functions.
+This diagnostic would be triggered based on uniformity violations (if
+the control is not `off`) for all group matrix built-in functions at the scope of the matrix.
 This allows applications some control.
 It is likely that most use cases would satisfy workgroup uniformity.
 
-**TODO**: Should we add subgroup uniformity analysis?
-If so, how strict should it be as it is mainly a linting help.
-
-
 #### Floating-point Accuracy
 
-`subgroupMatrixLoad` and `subgroupMatrixStore` should be bit preserving.
+`groupMatrixLoad` and `groupMatrixStore` should be bit preserving.
 ULPs are undefined for other operations.
 
 
 ### API
 
-New GPUFeatureName `subgroup-matrix`
+New GPUFeatureName `group-matrix`
 
 *   Requires `subgroups` (for maxSubgroupSize)
 *   Vulkan:
@@ -681,7 +680,7 @@ partial interface GPUAdapterInfo {
   [SameObject] readonly attribute FrozenArray<GPUSubgroupMatrixConfig> subgroupMatrixConfigs;
 };
 
-enum GPUSubgroupMatrixComponentType {
+enum GPUGroupMatrixComponentType {
   "f32",
   "f16",
   "u32",
@@ -693,9 +692,9 @@ enum GPUSubgroupMatrixComponentType {
   "f8_e5m2",
 };
 
-interface GPUSubgroupMatrixConfig {
-  readonly attribute GPUSubgroupMatrixComponentType componentType;
-  readonly attribute GPUSubgroupMatrixComponentType resultComponentType;
+interface GPUGroupMatrixConfig {
+  readonly attribute GPUGroupMatrixComponentType componentType;
+  readonly attribute GPUGroupMatrixComponentType resultComponentType;
   readonly attribute unsigned long M;
   readonly attribute unsigned long N;
   readonly attribute unsigned long K;
@@ -709,23 +708,23 @@ interface GPUSubgroupMatrixConfig {
 #### Validation
 
 New requirements on minimum binding size.
-Any storage buffer used with `subgroupMatrixLoad` or `subgroupMatrixStore` must
+Any storage buffer used with `groupMatrixLoad` or `groupMatrixStore` must
 be at least `MinStorageSize` bytes (see Load/Store functions for more details).
 
 It is likely easier to implement the pipeline-creation error checks on the API
-side by adding the subgroup matrix configurations to the shader reflection
+side by adding the group matrix configurations to the shader reflection
 information.
 
 WGSL pipeline-creation checks (repeated for ease of reference):
 
-*   All subgroup matrix types are part of a `GPUSubgroupMatrixConfig`
-*   All subgroup matrix operands in `subgroupMatrixMultiply` and
-    `subgroupMatrixMultipleAccumulate` are part of a single
-    `GPUSubgroupMatrixConfig`
+*   All group matrix types are part of a `GPUGroupMatrixConfig`
+*   All group matrix operands in `groupMatrixMultiply` and
+    `groupMatrixMultipleAccumulate` are part of a single
+    `GPUGroupMatrixConfig`
 *   The x-dimension of `workgroup_size` is a multiple of
     `GPUSupportedLimits::maxSubgroupSize`
 *   If the shader specifies a `subgroup_size`, it must be in the range
-    [minSubgroupSize, maxSubgroupSize] of the `GPUSubgroupMatrixConfig`
+    [minSubgroupSize, maxSubgroupSize] of the `GPUGroupMatrixConfig`
 
 
 ### Mapping
@@ -735,9 +734,9 @@ WGSL pipeline-creation checks (repeated for ease of reference):
 
 | Type | SPIR-V<sup>1,2</sup> | MSL<sup>3</sup> | HLSL<sup>4</sup> |
 | ---- | -------------------- | --------------- | ---- |
-| subgroup_matrix_left<T, K, M> | OpTypeCooperativeMatrixKHR<br>MatrixAKHR use<br>M rows<br>K cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, M, K, A, Wave>
-| subgroup_matrix_right<T, N, K> | OpTypeCooperativeMatrixKHR<br>MatrixBKHR use<br>K rows<br>N cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, K, N, B, Wave>
-| subgroup_matrix_result<T, N, M> | OpTypeCooperativeMatrixKHR<br>MatrixAccumulatorKHR use<br>M rows<br>N cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, M, N, Accumulator, Wave>
+| group_matrix_left<scope::subgroup, use::left, T, K, M> | OpTypeCooperativeMatrixKHR<br>MatrixAKHR use<br>M rows<br>K cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, M, K, A, Wave>
+| group_matrix_right<scope::subgroup, use::right, T, N, K> | OpTypeCooperativeMatrixKHR<br>MatrixBKHR use<br>K rows<br>N cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, K, N, B, Wave>
+| group_matrix_result<scope::subgroup, use::result, T, N, M> | OpTypeCooperativeMatrixKHR<br>MatrixAccumulatorKHR use<br>M rows<br>N cols<br>T component type | simdgroup_matrix<T, 8, 8> | Matrix<T, M, N, Accumulator, Wave>
 
 1. All OpTypeCooperativeMatrixKHR use subgroup scope.
 2. Component type enum maps directly to SPIR-V type (e.g. i8 to OpTypeInt 8 1).
@@ -751,14 +750,14 @@ WGSL pipeline-creation checks (repeated for ease of reference):
 | Function | SPIR-V | MSL | HLSL |
 | -------- | ------ | ---- | ---- |
 | Value constructors | OpCompositeConstruct with appropriate value<br>const-expressions could use constant instructions | make_filled_simdgroup_matrix | Splat with appropriate value |
-| subgroupMatrixLoad | OpCooperativeMatrixLoadKHR<br>Pointer operand is a direct translation of the WGSL pointer | simdgroup_matrix_load<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Load<br>Pointer operand is traced to variable.<br>Offset maybe combination of pointer offset and function call parameter.
-| subgroupMatrixStore | OpCooperativeMatrixStoreKHR<br>Pointer operand is a direct translation of the WGSL pointer | simdgroup_matrix_store<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Store<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Load<br>Pointer operand is traced to variable.<br>Offset maybe combination of pointer offset and function call parameter.
-| subgroupMatrixMultiply | OpCooperativeMatrixMulAddKHR<br>C is a zero value matrix matching the result type | simdgroup_multiply | Multiply
-| subgroupMatrixMultiplyAccumulate | OpCooperativeMatrixMulAddKHR | simdgroup_multiply_accumulate | MultiplyAccumulate |
-| subgroupMatrixScalarAdd | OpI/FAdd with composite constructed value | simdgroup_multiply_accumulate with diagonal matrix for b and filled matrix scalar value for c | operator+=
-| subgroupMatrixScalarSubtract | OpI/FSub with composite constructed value | simdgroup_multiply_accumulate with diagonal matrix for b and filled inverted matrix scalar value for c | operator-=
-| subgroupMatrixScalarMultiply | OpI/FMul with composite constructed value | simdgroup_multiply with diagonal matrix scalar value for b<sup>1</sup> | operator*=
-| ~~subgroupMatrixScalarDivide~~ | ~~OpI/S/FDiv with composite constructed scalar or OpMatrixTimesScalar (for float components with reciprocal scalar value)~~ | ~~simdgroup_multiply with diagonal matrix reciprocal scalar value for b~~ | ~~operator/=~~
+| groupMatrixLoad | OpCooperativeMatrixLoadKHR<br>Pointer operand is a direct translation of the WGSL pointer | simdgroup_matrix_load<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Load<br>Pointer operand is traced to variable.<br>Offset maybe combination of pointer offset and function call parameter.
+| groupMatrixStore | OpCooperativeMatrixStoreKHR<br>Pointer operand is a direct translation of the WGSL pointer | simdgroup_matrix_store<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Store<br>The WGSL pointer needs translated into the origin operand in MSL | Matrix::Load<br>Pointer operand is traced to variable.<br>Offset maybe combination of pointer offset and function call parameter.
+| groupMatrixMultiply | OpCooperativeMatrixMulAddKHR<br>C is a zero value matrix matching the result type | simdgroup_multiply | Multiply
+| groupMatrixMultiplyAccumulate | OpCooperativeMatrixMulAddKHR | simdgroup_multiply_accumulate | MultiplyAccumulate |
+| groupMatrixScalarAdd | OpI/FAdd with composite constructed value | simdgroup_multiply_accumulate with diagonal matrix for b and filled matrix scalar value for c | operator+=
+| groupMatrixScalarSubtract | OpI/FSub with composite constructed value | simdgroup_multiply_accumulate with diagonal matrix for b and filled inverted matrix scalar value for c | operator-=
+| groupMatrixScalarMultiply | OpI/FMul with composite constructed value | simdgroup_multiply with diagonal matrix scalar value for b<sup>1</sup> | operator*=
+| ~~groupMatrixScalarDivide~~ | ~~OpI/S/FDiv with composite constructed scalar or OpMatrixTimesScalar (for float components with reciprocal scalar value)~~ | ~~simdgroup_multiply with diagonal matrix reciprocal scalar value for b~~ | ~~operator/=~~
 
 
 #### Properties
